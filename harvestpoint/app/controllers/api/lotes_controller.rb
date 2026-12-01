@@ -1,27 +1,37 @@
 module Api
   class LotesController < ApplicationController
+    # Sem isto o Rails copia para params[:lote] só as colunas da tabela (nome, area,
+    # propriedade_id). Quando o front manda propriedade_id, params[:lote] fica
+    # "presente" e cultura/data_plantio/status (que não são colunas) eram ignorados.
+    # Quem quiser mandar aninhado em { lote: {...} } continua funcionando.
+    wrap_parameters false
+    include SalvaContorno
+
     before_action :authenticate_user!
-    before_action :set_lote, only: %i[show update destroy]
+    before_action :somente_tecnico!, only: :contorno
+    before_action :set_lote, only: %i[show update destroy contorno]
+
+    # PATCH /api/lotes/:id/contorno  { contorno: [[lat, lon], ...] | null, atualizar_area: bool }
+    def contorno
+      salvar_contorno(@lote, :area)
+    end
 
     def index
-      lotes = user_lotes_scope.includes(:propriedade, :historico_cultivos, :culturas, :sensores).order(:nome)
-      render json: { data: lotes.map(&:as_json_public) }, status: :ok
+      lotes = user_lotes_scope.includes(:propriedade, :sensores, historico_cultivos: :cultura).order(:nome)
+      render json: { data: Lote.preparar_lista(lotes).map(&:as_json_public) }, status: :ok
     end
 
     def show
-      ultimas_leituras = @lote.sensores.joins(:leitura_sensores)
-                              .order("leitura_sensores.data_hora DESC")
-                              .limit(50)
-                              .map(&:leitura_sensores)
-                              .flatten
-                              .sort_by(&:data_hora)
-                              .reverse
-                              .take(20)
+      # Busca direto nas tabelas de leitura/alerta. A versão anterior fazia joins nos
+      # sensores e depois pegava todas as leituras de cada linha, repetindo registros.
+      sensor_ids = @lote.sensores.select(:id)
+      ultimas_leituras = LeituraSensor.includes(:sensor).where(sensor_id: sensor_ids).order(data_hora: :desc).limit(20)
+      alertas_recentes = Alerta.includes(:sensor).where(sensor_id: sensor_ids).order(data_hora: :desc).limit(10)
 
       render json: {
         data: @lote.as_json_public.merge(
           sensores: @lote.sensores.map(&:as_json_public),
-          alertas_recentes: @lote.sensores.joins(:alertas).order("alertas.data_hora DESC").limit(10).map(&:alertas).flatten.map(&:as_json_public),
+          alertas_recentes: alertas_recentes.map(&:as_json_public),
           leituras: ultimas_leituras.map(&:as_json_public),
           recomendacoes: @lote.recomendacao_colheitas.order(data_atualizacao: :desc).map(&:as_json_public)
         )
@@ -44,6 +54,9 @@ module Api
         area = area.tr(",", ".").to_f
       end
 
+      erro_sensor = sensor_de_outra_conta
+      return render_sensor_indisponivel(erro_sensor) if erro_sensor
+
       lote = propriedade.lotes.new(
         nome: nome,
         area: area
@@ -64,13 +77,25 @@ module Api
 
     def update
       p_params = lote_update_params
+      if p_params[:propriedade_id].present? && !current_user.propriedades_visiveis.exists?(id: p_params[:propriedade_id])
+        return render json: {
+          error: "invalid_data",
+          message: "Propriedade inexistente ou de outra conta",
+          fields: { propriedade_id: ["Escolha uma das suas propriedades"] }
+        }, status: :unprocessable_content
+      end
+
+      erro_sensor = sensor_de_outra_conta
+      return render_sensor_indisponivel(erro_sensor) if erro_sensor
 
       if @lote.update(p_params)
-        @lote.status = params[:status] || params.dig(:lote, :status) if params[:status].present? || params.dig(:lote, :status).present?
-        vincular_cultura(@lote) if params[:cultura].present? || params[:data_plantio].present?
-        vincular_sensor(@lote) if params[:sensor_vinculado].present? || params[:sensor_codigo].present?
+        source = params[:lote].present? ? params[:lote] : params
+        @lote.status = source[:status] if source[:status].present?
+        vincular_cultura(@lote) if source[:cultura].present? || source[:data_plantio].present?
+        vincular_sensor(@lote) if source[:sensor_vinculado].present? || source[:sensor_codigo].present?
 
-        render json: { data: @lote.as_json_public }, status: :ok
+        # recarrega para devolver exatamente o que ficou gravado no banco
+        render json: { data: @lote.reload.as_json_public }, status: :ok
       else
         render_validation_errors(@lote)
       end
@@ -95,7 +120,8 @@ module Api
       source = params[:lote].present? ? params[:lote] : params
 
       if source[:propriedade_id].present?
-        current_user.propriedades.find_by(id: source[:propriedade_id]) || Propriedade.find_by(id: source[:propriedade_id])
+        # Só propriedades que o usuário enxerga (técnico: todas; produtor: as dele)
+        current_user.propriedades_visiveis.find_by(id: source[:propriedade_id])
       elsif source[:propriedade].present?
         nome_prop = source[:propriedade].to_s.strip
         current_user.propriedades.find_or_create_by!(nome: nome_prop) do |p|
@@ -148,8 +174,29 @@ module Api
       hist = lote.historico_ativo || lote.historico_cultivos.new
       hist.cultura = cultura
       hist.data_plantio = data_plantio
-      hist.status = status_cult.upcase == "FINALIZADO" ? "FINALIZADO" : "ATIVO"
+      hist.status = HistoricoCultivo.normalizar_status(status_cult)
       hist.save!
+    end
+
+    # Devolve o código se o sensor informado já pertence a um lote de outra conta
+    # (antes ele era "roubado" e passava para o lote de quem digitou o código).
+    def sensor_de_outra_conta
+      source = params[:lote].present? ? params[:lote] : params
+      codigo = (source[:sensor_vinculado].presence || source[:sensor_codigo]).to_s.strip
+      return nil if codigo.blank?
+
+      existente = Sensor.find_by("LOWER(codigo) = ?", codigo.downcase)
+      return nil if existente.nil? || current_user.sensores_visiveis.exists?(id: existente.id)
+
+      codigo
+    end
+
+    def render_sensor_indisponivel(codigo)
+      render json: {
+        error: "invalid_data",
+        message: "O sensor #{codigo} já está cadastrado em outra conta",
+        fields: { sensor_vinculado: ["Sensor já cadastrado em outra conta"] }
+      }, status: :unprocessable_content
     end
 
     def vincular_sensor(lote)
@@ -157,7 +204,7 @@ module Api
       codigo_sensor = (source[:sensor_vinculado].presence || source[:sensor_codigo]).to_s.strip
       return if codigo_sensor.blank?
 
-      sensor = Sensor.find_by(codigo: codigo_sensor)
+      sensor = current_user.sensores_visiveis.find_by("LOWER(codigo) = ?", codigo_sensor.downcase)
       if sensor
         sensor.update!(lote_id: lote.id)
       else

@@ -1,3 +1,16 @@
+# Dados de exemplo para DESENVOLVIMENTO. Apaga tudo antes de semear, por isso não roda em produção.
+if Rails.env.production? && ENV["PERMITIR_SEED_EM_PRODUCAO"] != "sim"
+  abort "db:seed apaga todos os dados e não roda em produção (defina PERMITIR_SEED_EM_PRODUCAO=sim só se tiver certeza)."
+end
+
+# Senhas: nunca fixas no código. Use SEED_SENHA para escolher uma; sem ela, cada conta recebe uma senha aleatória
+# mostrada só neste terminal.
+senha_seed = ->(conta) do
+  senha = ENV["SEED_SENHA"].presence || SecureRandom.alphanumeric(16)
+  puts "    senha de #{conta}: #{senha}" unless ENV["SEED_SENHA"].present?
+  senha
+end
+
 puts "==> Semeando banco de dados do HarvestPoint (Vale do São Francisco)..."
 
 # Limpa dados anteriores
@@ -17,7 +30,7 @@ Usuario.destroy_all
 produtor = Usuario.create!(
   nome: "Abraão Freitas",
   email: "abraao@boavista.agro.br",
-  password: "senha1234",
+  password: senha_seed.call("abraao@boavista.agro.br"),
   cpf_cnpj: "123.456.789-00",
   telefone: "(87) 98822-1122",
   tipo_usuario: "PRODUTOR",
@@ -27,7 +40,7 @@ produtor = Usuario.create!(
 tecnico = Usuario.create!(
   nome: "Maria Silva",
   email: "maria@fazenda.com",
-  password: "senha1234",
+  password: senha_seed.call("maria@fazenda.com"),
   cpf_cnpj: "987.654.321-11",
   telefone: "(87) 99911-3344",
   tipo_usuario: "TECNICO",
@@ -72,13 +85,14 @@ uva = Cultura.create!(
   umidade_max: 65.0
 )
 
-maracuja = Cultura.create!(
-  nome: "Maracujá Amarelo",
-  ciclo_medio_dias: 180,
-  temperatura_min: 21.0,
-  temperatura_max: 35.0,
-  umidade_min: 50.0,
-  umidade_max: 80.0
+# Foco do sistema: manga e uva (segunda variedade de manga, comum no Vale do São Francisco)
+manga_tommy = Cultura.create!(
+  nome: "Manga Tommy Atkins",
+  ciclo_medio_dias: 120,
+  temperatura_min: 22.0,
+  temperatura_max: 36.0,
+  umidade_min: 40.0,
+  umidade_max: 70.0
 )
 
 # 4. LOTES
@@ -96,7 +110,7 @@ lote_b2 = Lote.create!(
 
 lote_c3 = Lote.create!(
   propriedade: mandacaru,
-  nome: "Lote C3 - Maracujá",
+  nome: "Lote C3 - Manga",
   area: 40.00
 )
 
@@ -117,8 +131,8 @@ HistoricoCultivo.create!(
 
 HistoricoCultivo.create!(
   lote: lote_c3,
-  cultura: maracuja,
-  data_plantio: 155.days.ago.to_date,
+  cultura: manga_tommy,
+  data_plantio: 90.days.ago.to_date,
   status: "ATIVO"
 )
 
@@ -127,7 +141,7 @@ PrecoMercado.create!(cultura: manga, preco_medio: 16.80, moeda: "BRL", data_cota
 PrecoMercado.create!(cultura: manga, preco_medio: 2.80, moeda: "EUR", data_cotacao: Date.current)
 PrecoMercado.create!(cultura: uva, preco_medio: 18.50, moeda: "BRL", data_cotacao: Date.current)
 PrecoMercado.create!(cultura: uva, preco_medio: 3.20, moeda: "USD", data_cotacao: Date.current)
-PrecoMercado.create!(cultura: maracuja, preco_medio: 9.40, moeda: "BRL", data_cotacao: Date.current)
+PrecoMercado.create!(cultura: manga_tommy, preco_medio: 14.20, moeda: "BRL", data_cotacao: Date.current)
 
 # 7. CLIMA REGIAO (Macroclima)
 (0..4).each do |offset|
@@ -202,13 +216,13 @@ LeituraSensor.create!(
 )
 
 # 10. RECOMENDAÇÃO COLHEITA
-RecomendacaoColheita.create!(
-  lote: lote_a1,
+# As leituras acima já geram sozinhas uma recomendação PENDENTE (LeituraSensor#after_create).
+# Reaproveita essa em vez de criar outra; antes o Lote A1 aparecia duas vezes na Janela de colheita.
+lote_a1.recomendacao_colheitas.find_or_initialize_by(status: "PENDENTE").update!(
   data_inicio: Date.current + 18.days,
   data_fim: Date.current + 25.days,
   grau_confianca: 94.50,
-  data_atualizacao: Time.current,
-  status: "PENDENTE"
+  data_atualizacao: Time.current
 )
 
 RecomendacaoColheita.create!(

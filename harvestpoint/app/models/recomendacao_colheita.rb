@@ -11,6 +11,18 @@ class RecomendacaoColheita < ApplicationRecord
   validates :data_atualizacao, presence: true
   validates :status, presence: true, inclusion: { in: STATUSES }
 
+  # Depois de uma decisão do produtor, o sistema não reabre a janela sozinho:
+  # - janela ACEITA que ainda não terminou → não cria outra pendente;
+  # - janela REJEITADA há menos de 7 dias → espera antes de sugerir de novo.
+  # Antes, a leitura seguinte do sensor criava outra pendente e a decisão "voltava".
+  def self.pode_sugerir?(lote)
+    decididas = lote.recomendacao_colheitas
+    return false if decididas.where(status: "ACEITA").where(data_fim: Date.current..).exists?
+    return false if decididas.where(status: "REJEITADA").where(data_atualizacao: 7.days.ago..).exists?
+
+    true
+  end
+
   def aceitar!
     update!(status: "ACEITA", data_atualizacao: Time.current)
   end

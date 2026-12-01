@@ -4,7 +4,14 @@ class HistoricoCultivo < ApplicationRecord
   belongs_to :lote
   belongs_to :cultura
 
-  STATUSES = %w[ATIVO FINALIZADO].freeze
+  # ATIVO: lote em produção · INATIVO: parado por enquanto (pode voltar) · FINALIZADO: ciclo encerrado
+  STATUSES = %w[ATIVO INATIVO FINALIZADO].freeze
+
+  # Qualquer valor desconhecido (ou vazio) vira ATIVO, como antes
+  def self.normalizar_status(val)
+    v = val.to_s.strip.upcase
+    STATUSES.include?(v) ? v : "ATIVO"
+  end
 
   validates :data_plantio, presence: true
   validates :status, presence: true, inclusion: { in: STATUSES }

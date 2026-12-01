@@ -3,9 +3,22 @@ class LeituraSensor < ApplicationRecord
 
   belongs_to :sensor
 
+  # Faixas físicas do DHT22 (−40 a 80 °C, 0 a 100 %). Fora delas é erro de leitura do sensor, não clima.
   validates :data_hora, presence: true
-  validates :temperatura, presence: true, numericality: true
-  validates :umidade, presence: true, numericality: true
+  validates :temperatura, presence: { message: "precisa ser um número" },
+                          numericality: { greater_than_or_equal_to: -40, less_than_or_equal_to: 80, message: "fora da faixa do sensor (−40 a 80 °C)" }
+  validates :umidade, presence: { message: "precisa ser um número" },
+                      numericality: { greater_than_or_equal_to: 0, less_than_or_equal_to: 100, message: "fora da faixa do sensor (0 a 100 %)" }
+  validate :data_hora_nao_no_futuro
+
+  # Converte o valor que veio do dispositivo ("25,4", "25.4", 25.4) em número; texto inválido vira nil
+  def self.numero(valor)
+    return nil if valor.blank?
+
+    Float(valor.to_s.strip.tr(",", "."))
+  rescue ArgumentError, TypeError
+    nil
+  end
 
   after_create :processar_regras_e_ia
 
@@ -17,7 +30,10 @@ class LeituraSensor < ApplicationRecord
       lote_id: sensor&.lote_id,
       lote_nome: sensor&.lote&.nome,
       propriedade: sensor&.lote&.propriedade&.nome,
-      cultura: sensor&.lote&.cultura_ativa&.nome,
+      cultura: (cult = sensor&.lote&.cultura_ativa)&.nome,
+      # faixa ideal da cultura do lote: as telas marcam "fora da faixa" com ela (antes usavam 30 °C fixo)
+      faixa: cult && { temperatura_min: cult.temperatura_min.to_f, temperatura_max: cult.temperatura_max.to_f,
+                       umidade_min: cult.umidade_min.to_f, umidade_max: cult.umidade_max.to_f },
       temperatura: temperatura.to_f,
       umidade: umidade.to_f,
       data_hora: data_hora&.iso8601
@@ -34,9 +50,13 @@ class LeituraSensor < ApplicationRecord
     if cultura
       # 1. Regras de Negócio para Desvios e Alertas
       gerar_alertas_desvio(cultura, lote)
-      # 2. Motor de IA para Janela de Colheita
+      # 2. Regras da Janela de Colheita
       atualizar_inteligencia_colheita(cultura, lote)
     end
+  end
+
+  def data_hora_nao_no_futuro
+    errors.add(:data_hora, "está no futuro (confira o relógio do dispositivo)") if data_hora && data_hora > 10.minutes.from_now
   end
 
   def gerar_alertas_desvio(cultura, lote)
@@ -44,35 +64,27 @@ class LeituraSensor < ApplicationRecord
     u = umidade.to_f
 
     if t > cultura.temperatura_max.to_f
-      sensor.alertas.create!(
-        tipo: "TEMPERATURA_ALTA",
-        mensagem: "Temperatura de #{t}°C acima do limite máximo (#{cultura.temperatura_max}°C) para #{cultura.nome} no lote #{lote.nome}.",
-        data_hora: data_hora || Time.current,
-        resolvido: false
-      )
+      registrar_alerta("TEMPERATURA_ALTA", "Temperatura de #{t}°C acima do limite máximo (#{cultura.temperatura_max}°C) para #{cultura.nome} no lote #{lote.nome}.")
     elsif t < cultura.temperatura_min.to_f
-      sensor.alertas.create!(
-        tipo: "TEMPERATURA_BAIXA",
-        mensagem: "Temperatura de #{t}°C abaixo do limite mínimo (#{cultura.temperatura_min}°C) para #{cultura.nome} no lote #{lote.nome}.",
-        data_hora: data_hora || Time.current,
-        resolvido: false
-      )
+      registrar_alerta("TEMPERATURA_BAIXA", "Temperatura de #{t}°C abaixo do limite mínimo (#{cultura.temperatura_min}°C) para #{cultura.nome} no lote #{lote.nome}.")
     end
 
     if u > cultura.umidade_max.to_f
-      sensor.alertas.create!(
-        tipo: "UMIDADE_ALTA",
-        mensagem: "Umidade de #{u}% acima do limite seguro (#{cultura.umidade_max}%). Risco elevado de doenças fúngicas no lote #{lote.nome}.",
-        data_hora: data_hora || Time.current,
-        resolvido: false
-      )
+      registrar_alerta("UMIDADE_ALTA", "Umidade de #{u}% acima do limite seguro (#{cultura.umidade_max}%). Risco elevado de doenças fúngicas no lote #{lote.nome}.")
     elsif u < cultura.umidade_min.to_f
-      sensor.alertas.create!(
-        tipo: "ESTRESSE_HIDRICO",
-        mensagem: "Umidade de #{u}% abaixo do recomendado (#{cultura.umidade_min}%). Estresse hídrico detectado no lote #{lote.nome}.",
-        data_hora: data_hora || Time.current,
-        resolvido: false
-      )
+      registrar_alerta("ESTRESSE_HIDRICO", "Umidade de #{u}% abaixo do recomendado (#{cultura.umidade_min}%). Estresse hídrico detectado no lote #{lote.nome}.")
+    end
+  end
+
+  # Um alerta aberto por tipo e por sensor: enquanto ele não é resolvido, novas leituras fora da faixa só
+  # atualizam o valor e a hora (antes cada leitura criava um alerta — ~240 por hora com o ESP32 a cada 15 s).
+  def registrar_alerta(tipo, mensagem)
+    quando = data_hora || Time.current
+    aberto = sensor.alertas.where(tipo: tipo, resolvido: false).order(data_hora: :desc).first
+    if aberto
+      aberto.update!(mensagem: mensagem, data_hora: [aberto.data_hora, quando].compact.max)
+    else
+      sensor.alertas.create!(tipo: tipo, mensagem: mensagem, data_hora: quando, resolvido: false)
     end
   end
 
@@ -83,8 +95,9 @@ class LeituraSensor < ApplicationRecord
     dias_decorridos = (Date.current - historico.data_plantio).to_i
     ciclo_dias = cultura.ciclo_medio_dias
 
-    # Se estiver acima de 60% do ciclo, a IA gera/atualiza recomendação de colheita
-    if dias_decorridos >= (ciclo_dias * 0.6)
+    # Se estiver acima de 60% do ciclo, gera/atualiza a recomendação de colheita
+    # (sem reabrir uma janela que o produtor já aceitou ou acabou de rejeitar)
+    if dias_decorridos >= (ciclo_dias * 0.6) && RecomendacaoColheita.pode_sugerir?(lote)
       dias_restantes = [ciclo_dias - dias_decorridos, 2].max
       inicio = Date.current + [dias_restantes - 4, 1].max.days
       fim = inicio + 7.days

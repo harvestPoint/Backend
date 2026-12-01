@@ -1,4 +1,6 @@
 class Propriedade < ApplicationRecord
+  include ComContorno
+
   self.table_name = "propriedades"
 
   belongs_to :usuario, foreign_key: :usuario_id
@@ -21,6 +23,8 @@ class Propriedade < ApplicationRecord
       latitude: latitude.to_f,
       longitude: longitude.to_f,
       area_total: area_total.to_f,
+      contorno: contorno,
+      area_contorno_ha: area_contorno_ha,
       total_lotes: lotes.count,
       created_at: created_at&.iso8601
     }

@@ -10,7 +10,7 @@
 #
 # It's strongly recommended that you check this file into your version control system.
 
-ActiveRecord::Schema[8.1].define(version: 2026_10_01_160000) do
+ActiveRecord::Schema[8.1].define(version: 2026_12_01_120000) do
   # These are extensions that must be enabled in order to support this database
   enable_extension "pg_catalog.plpgsql"
 
@@ -22,6 +22,11 @@ ActiveRecord::Schema[8.1].define(version: 2026_10_01_160000) do
     t.bigint "sensor_id", null: false
     t.string "tipo", limit: 50, null: false
     t.datetime "updated_at", null: false
+    t.datetime "resolvido_em"
+    t.string "resolucao_acao", limit: 40
+    t.text "resolucao_descricao"
+    t.bigint "resolvido_por_id"
+    t.index ["resolvido_por_id"], name: "index_alertas_on_resolvido_por_id"
     t.index ["sensor_id", "resolvido"], name: "index_alertas_on_sensor_id_and_resolvido"
     t.index ["sensor_id"], name: "index_alertas_on_sensor_id"
   end
@@ -68,7 +73,7 @@ ActiveRecord::Schema[8.1].define(version: 2026_10_01_160000) do
     t.decimal "temperatura", precision: 5, scale: 2, null: false
     t.decimal "umidade", precision: 5, scale: 2, null: false
     t.datetime "updated_at", null: false
-    t.index ["sensor_id", "data_hora"], name: "index_leitura_sensores_on_sensor_id_and_data_hora"
+    t.index ["sensor_id", "data_hora"], name: "index_leituras_sensor_hora_unica", unique: true
     t.index ["sensor_id"], name: "index_leitura_sensores_on_sensor_id"
   end
 
@@ -78,6 +83,7 @@ ActiveRecord::Schema[8.1].define(version: 2026_10_01_160000) do
     t.string "nome", limit: 100, null: false
     t.bigint "propriedade_id", null: false
     t.datetime "updated_at", null: false
+    t.jsonb "contorno"
     t.index ["propriedade_id"], name: "index_lotes_on_propriedade_id"
   end
 
@@ -100,6 +106,7 @@ ActiveRecord::Schema[8.1].define(version: 2026_10_01_160000) do
     t.string "nome", limit: 150, null: false
     t.datetime "updated_at", null: false
     t.bigint "usuario_id", null: false
+    t.jsonb "contorno"
     t.index ["usuario_id"], name: "index_propriedades_on_usuario_id"
   end
 
@@ -122,6 +129,8 @@ ActiveRecord::Schema[8.1].define(version: 2026_10_01_160000) do
     t.bigint "lote_id", null: false
     t.string "status", limit: 20, null: false
     t.datetime "updated_at", null: false
+    t.decimal "latitude", precision: 10, scale: 7
+    t.decimal "longitude", precision: 10, scale: 7
     t.index ["codigo"], name: "index_sensores_on_codigo", unique: true
     t.index ["lote_id"], name: "index_sensores_on_lote_id"
   end
@@ -137,16 +146,21 @@ ActiveRecord::Schema[8.1].define(version: 2026_10_01_160000) do
     t.string "telefone", limit: 20, null: false
     t.string "tipo_usuario", limit: 20, null: false
     t.datetime "updated_at", null: false
+    t.string "reset_senha_digest", limit: 64
+    t.datetime "reset_senha_enviado_em"
+    t.datetime "api_token_gerado_em"
     t.index ["api_token_digest"], name: "index_usuarios_on_api_token_digest", unique: true, where: "(api_token_digest IS NOT NULL)"
     t.index ["cpf_cnpj"], name: "index_usuarios_on_cpf_cnpj", unique: true
     t.index ["email"], name: "index_usuarios_on_email", unique: true
+    t.index ["reset_senha_digest"], name: "index_usuarios_on_reset_senha_digest", unique: true
   end
 
-  add_foreign_key "alertas", "sensores", column: "sensor_id"
+  add_foreign_key "alertas", "sensores"
+  add_foreign_key "alertas", "usuarios", column: "resolvido_por_id"
   add_foreign_key "clima_regioes", "propriedades"
   add_foreign_key "historico_cultivos", "culturas"
   add_foreign_key "historico_cultivos", "lotes"
-  add_foreign_key "leitura_sensores", "sensores", column: "sensor_id"
+  add_foreign_key "leitura_sensores", "sensores"
   add_foreign_key "lotes", "propriedades"
   add_foreign_key "preco_mercados", "culturas"
   add_foreign_key "propriedades", "usuarios"

@@ -1,7 +1,15 @@
 module Api
   class PropriedadesController < ApplicationController
+    include SalvaContorno
+
     before_action :authenticate_user!
-    before_action :set_propriedade, only: %i[show update destroy]
+    before_action :somente_tecnico!, only: :contorno
+    before_action :set_propriedade, only: %i[show update destroy contorno]
+
+    # PATCH /api/propriedades/:id/contorno  { contorno: [[lat, lon], ...] | null, atualizar_area: bool }
+    def contorno
+      salvar_contorno(@propriedade, :area_total)
+    end
 
     def index
       props = current_user.propriedades_visiveis

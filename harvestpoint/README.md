@@ -82,7 +82,7 @@ rails db:create db:migrate db:seed
 DB_PORT=5433 rails db:create db:migrate db:seed
 ```
 
-O seed cria culturas padrão (uva, manga, tomate, melão, pimentão) com parâmetros de temperatura/umidade ideais, além de um usuário de demonstração.
+O seed cria as culturas do foco do sistema (manga Palmer, manga Tommy Atkins e uva Thompson) com parâmetros de temperatura/umidade ideais, além de um usuário de demonstração.
 
 ### 4. Iniciar o servidor
 

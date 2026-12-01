@@ -2,6 +2,8 @@ module Api
   class CulturasController < ApplicationController
     before_action :authenticate_user!
     before_action :set_cultura, only: %i[show update destroy]
+    # Culturas são compartilhadas por todas as contas: só o técnico mexe no catálogo.
+    before_action :somente_tecnico!, only: %i[create update destroy]
 
     def index
       culturas = Cultura.all.order(:nome)
@@ -34,6 +36,15 @@ module Api
     end
 
     def destroy
+      # Apagar uma cultura em uso levaria junto o histórico de plantio dos lotes
+      # (de qualquer conta). Melhor recusar e pedir para trocar a cultura antes.
+      if @cultura.historico_cultivos.exists?
+        return render json: {
+          error: "cultura_em_uso",
+          message: "Esta cultura está em uso por #{@cultura.historico_cultivos.select(:lote_id).distinct.count} lote(s) e não pode ser excluída"
+        }, status: :conflict
+      end
+
       @cultura.destroy!
       render json: { data: {}, message: "Cultura removida" }, status: :ok
     end

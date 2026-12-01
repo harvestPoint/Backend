@@ -57,12 +57,13 @@ module Api
     end
 
     def gerar
-      # Executa reprocessamento de IA para todos os lotes com histórico ativo
+      # Recalcula por regras (plantio + ciclo da cultura) os lotes com histórico ativo
       geradas = []
       current_user.lotes_visiveis.find_each do |lote|
         cultura = lote.cultura_ativa
         hist = lote.historico_ativo
         next unless cultura && hist&.data_plantio
+        next unless RecomendacaoColheita.pode_sugerir?(lote)
 
         dias = (Date.current - hist.data_plantio).to_i
         ciclo = cultura.ciclo_medio_dias
@@ -90,7 +91,7 @@ module Api
       end
 
       render json: {
-        message: "Análise da Inteligência Artificial concluída",
+        message: "Janelas de colheita recalculadas",
         total_geradas: geradas.count,
         data: geradas
       }, status: :ok

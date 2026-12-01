@@ -1,10 +1,10 @@
 module Api
   class AlertasController < ApplicationController
     before_action :authenticate_user!
-    before_action :set_alerta, only: %i[show update resolver destroy]
+    before_action :set_alerta, only: %i[show update resolver reabrir destroy]
 
     def index
-      alertas = Alerta.includes(sensor: { lote: :propriedade })
+      alertas = Alerta.includes(:resolvido_por, sensor: { lote: [:propriedade, { historico_cultivos: :cultura }] })
                       .where(sensor_id: current_user.sensores_visiveis.select(:id))
                       .order(data_hora: :desc)
 
@@ -44,9 +44,18 @@ module Api
       end
     end
 
+    # PATCH /api/alertas/:id/resolver  { acao: "IRRIGACAO", descricao: "..." }  (ambos opcionais)
     def resolver
-      @alerta.resolver!
+      @alerta.resolver!(acao: params[:acao], descricao: params[:descricao], usuario: current_user)
       render json: { data: @alerta.as_json_public, message: "Alerta marcado como resolvido" }, status: :ok
+    rescue ActiveRecord::RecordInvalid
+      render_validation_errors(@alerta)
+    end
+
+    # PATCH /api/alertas/:id/reabrir — desfaz o "resolvido" (volta para Em aberto e limpa a resolução)
+    def reabrir
+      @alerta.reabrir!
+      render json: { data: @alerta.as_json_public, message: "Alerta reaberto" }, status: :ok
     end
 
     def destroy

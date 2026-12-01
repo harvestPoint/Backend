@@ -1,7 +1,34 @@
 module Api
   class SensoresController < ApplicationController
+    include DispositivoAutorizado
+
+    # data_hora inválida (ex.: "2026-13-40") não deve virar erro 500
+    rescue_from ArgumentError, with: :render_bad_request
+
     before_action :authenticate_user!, except: %i[leitura]
-    before_action :set_sensor, only: %i[show update destroy]
+    before_action :autorizar_dispositivo!, only: %i[leitura]
+    before_action :somente_tecnico!, only: :posicao
+    before_action :set_sensor, only: %i[show update destroy posicao]
+
+    # PATCH /api/sensores/:id/posicao  { latitude, longitude } — null nos dois volta para o centro do lote
+    def posicao
+      corpo = request.request_parameters
+      lat, lon = corpo["latitude"], corpo["longitude"]
+      if (lat.nil? && lon.nil?) || [lat, lon].all? { |v| v.is_a?(Numeric) }
+        @sensor.assign_attributes(latitude: lat, longitude: lon)
+        if @sensor.save
+          render json: { data: @sensor.as_json_public.merge(dentro_do_lote: @sensor.dentro_do_lote?), message: lat ? "Posição salva" : "Posição apagada" }, status: :ok
+        else
+          render_validation_errors(@sensor)
+        end
+      else
+        render json: { error: "invalid_data", message: "Posição inválida", fields: { posicao: ["Envie latitude e longitude em números"] } }, status: :unprocessable_content
+      end
+    end
+
+    # um ESP32 manda uma leitura a cada poucos segundos; isto barra só abuso
+    rate_limit to: 120, within: 1.minute, only: :leitura, by: -> { request.remote_ip },
+      store: LIMITE_TENTATIVAS_STORE, with: -> { render_muitas_tentativas }
 
     def index
       sensores = current_user.sensores_visiveis.includes(:lote, :alertas).order(:codigo)
@@ -26,6 +53,8 @@ module Api
     end
 
     def create
+      return render_lote_invalido unless lote_permitido?(sensor_params[:lote_id])
+
       sensor = Sensor.new(sensor_params)
       if sensor.save
         render json: { data: sensor.as_json_public, message: "Sensor cadastrado com sucesso" }, status: :created
@@ -35,6 +64,10 @@ module Api
     end
 
     def update
+      if sensor_params.key?(:lote_id) && !lote_permitido?(sensor_params[:lote_id])
+        return render_lote_invalido
+      end
+
       if @sensor.update(sensor_params)
         render json: { data: @sensor.as_json_public, message: "Sensor atualizado com sucesso" }, status: :ok
       else
@@ -55,12 +88,17 @@ module Api
       sensor_id = params[:sensor_id].presence || params[:id].presence
 
       sensor = if codigo.present?
-                 Sensor.find_by(codigo: codigo)
+                 sensores_do_dispositivo.find_by(codigo: codigo)
                elsif sensor_id.present?
-                 Sensor.find_by(id: sensor_id)
+                 sensores_do_dispositivo.find_by(id: sensor_id)
                end
 
+      if sensor.nil? && !autocadastro_de_sensor?
+        return render json: { error: "sensor_not_found", message: "Sensor não cadastrado" }, status: :not_found
+      end
+
       # Se o sensor ainda não existir, auto-cadastra no primeiro lote para facilitar testes no campo
+      # (só fora de produção; ver DispositivoAutorizado#autocadastro_de_sensor?)
       unless sensor
         lote = Lote.first || Propriedade.first&.lotes&.create!(nome: "Lote Geral", area: 50.0)
         unless lote
@@ -93,9 +131,15 @@ module Api
         }, status: :bad_request
       end
 
-      temp = raw_temp.to_s.tr(",", ".").to_f
-      umid = raw_umid.to_s.tr(",", ".").to_f
+      # texto que não é número vira nil e a validação recusa (antes "abc" virava 0 °C)
+      temp = LeituraSensor.numero(raw_temp)
+      umid = LeituraSensor.numero(raw_umid)
       data_hora = params[:data_hora].present? ? Time.zone.parse(params[:data_hora].to_s) : Time.current
+
+      # o dispositivo reenviou a mesma leitura (ex.: não recebeu a resposta): não grava de novo
+      if params[:data_hora].present? && data_hora && (repetida = sensor.leitura_sensores.find_by(data_hora: data_hora))
+        return render json: { status: "duplicada", message: "Leitura já registrada", data: { leitura: repetida.as_json_public, alertas_gerados: [] } }, status: :ok
+      end
 
       leitura = sensor.leitura_sensores.new(
         temperatura: temp,
@@ -128,7 +172,22 @@ module Api
 
     def sensor_params
       source = params[:sensor].present? ? params.require(:sensor) : params
-      source.permit(:codigo, :lote_id, :status)
+      permitted = source.permit(:codigo, :lote_id, :status)
+      permitted[:status] = permitted[:status].to_s.upcase if permitted[:status].present?
+      permitted
+    end
+
+    # O sensor só pode ir para um lote que o usuário enxerga (não para o lote de outra conta).
+    def lote_permitido?(lote_id)
+      lote_id.present? && current_user.lotes_visiveis.exists?(id: lote_id)
+    end
+
+    def render_lote_invalido
+      render json: {
+        error: "invalid_data",
+        message: "Escolha um lote válido para o sensor",
+        fields: { lote_id: ["Lote inexistente ou de outra conta"] }
+      }, status: :unprocessable_content
     end
   end
 end

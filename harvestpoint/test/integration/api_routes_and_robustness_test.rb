@@ -47,9 +47,9 @@ class Api::RoutesAndRobustnessTest < ActionDispatch::IntegrationTest
     get "/lotes/#{lote_id}", headers: @headers, as: :json
     assert_response :ok
 
-    patch "/lotes/#{lote_id}", params: { status: "em_manejo" }, headers: @headers, as: :json
+    patch "/lotes/#{lote_id}", params: { status: "FINALIZADO" }, headers: @headers, as: :json
     assert_response :ok
-    assert_equal "em_manejo", JSON.parse(response.body).dig("data", "status")
+    assert_equal "FINALIZADO", JSON.parse(response.body).dig("data", "status")
 
     delete "/lotes/#{lote_id}", headers: @headers, as: :json
     assert_response :ok

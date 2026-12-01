@@ -12,15 +12,26 @@ class Api::AuthTest < ActionDispatch::IntegrationTest
     )
   end
 
+  def com_convite(valor)
+    anterior = ENV["TECNICO_CONVITE"]
+    ENV["TECNICO_CONVITE"] = valor
+    yield
+  ensure
+    ENV["TECNICO_CONVITE"] = anterior
+  end
+
   test "cadastro valido" do
     assert_difference("User.count", 1) do
-      post "/api/auth/signup", params: {
-        nome: "Maria Silva",
-        email: "maria@fazenda.com",
-        senha: "senha1234",
-        role: "tecnico",
-        propriedade: "Fazenda Boa Vista"
-      }, as: :json
+      com_convite("convite-de-teste") do
+        post "/api/auth/signup", params: {
+          nome: "Maria Silva",
+          email: "maria@fazenda.com",
+          senha: "senha1234",
+          role: "tecnico",
+          convite: "convite-de-teste",
+          propriedade: "Fazenda Boa Vista"
+        }, as: :json
+      end
     end
 
     assert_response :created
@@ -30,6 +41,27 @@ class Api::AuthTest < ActionDispatch::IntegrationTest
     assert_equal "Maria Silva", body.dig("data", "user", "nome")
     assert_nil body.dig("data", "user", "password_digest")
     assert_nil body.dig("data", "user", "senha")
+  end
+
+  test "cadastro de tecnico sem convite ou com convite errado e recusado" do
+    dados = { nome: "Intruso", email: "intruso@fazenda.com", senha: "senha1234" }
+
+    assert_no_difference("User.count") do
+      com_convite("convite-de-teste") do
+        post "/api/auth/signup", params: dados.merge(role: "tecnico"), as: :json
+        assert_response :forbidden
+        assert_equal "invalid_invite", JSON.parse(response.body)["error"]
+
+        post "/api/auth/signup", params: dados.merge(tipo_usuario: "TECNICO", convite: "chute"), as: :json
+        assert_response :forbidden
+      end
+
+      # Sem TECNICO_CONVITE configurado, nem o código "vazio" passa
+      com_convite(nil) do
+        post "/api/auth/signup", params: dados.merge(role: "tecnico", convite: ""), as: :json
+        assert_response :forbidden
+      end
+    end
   end
 
   test "cadastro invalido" do
@@ -72,8 +104,9 @@ class Api::AuthTest < ActionDispatch::IntegrationTest
   test "login usuario inexistente" do
     post "/api/auth/login", params: { email: "naoexiste@fazenda.com", senha: @password }, as: :json
 
+    # Mesmo erro da senha errada: o login não revela se o e-mail existe
     assert_response :unauthorized
-    assert_equal "user_not_found", JSON.parse(response.body)["error"]
+    assert_equal "invalid_credentials", JSON.parse(response.body)["error"]
   end
 
   test "login credenciais invalidas" do
