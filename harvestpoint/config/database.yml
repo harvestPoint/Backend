@@ -80,33 +80,41 @@ test:
 # the values provided in this file. Alternatively, you can specify a connection
 # URL environment variable explicitly:
 #
-#   production:
-#     url: <%= ENV["MY_APP_DATABASE_URL"] %>
 #
-# Connection URLs for non-primary databases can also be configured using
-# environment variables. The variable name is formed by concatenating the
-# connection name with `_DATABASE_URL`. For example:
-#
-#   CACHE_DATABASE_URL="postgres://cacheuser:cachepass@localhost/cachedatabase"
-#
-# Read https://guides.rubyonrails.org/configuring.html#configuring-a-database
-# for a full overview on how database connection configuration can be specified.
-#
+
+# Production configuration supporting both direct environment variables and DATABASE_URL
+# Ideal for AWS RDS, EC2 with Docker Compose, and ECS / App Runner.
 production:
   primary: &primary_production
+<% if ENV["DATABASE_URL"].present? %>
+    url: <%= ENV["DATABASE_URL"] %>
+<% else %>
     <<: *default
-    database: harvestpoint_production
-    username: harvestpoint
-    password: <%= ENV["HARVESTPOINT_DATABASE_PASSWORD"] %>
+    database: <%= ENV.fetch("DB_NAME", "harvestpoint_production") %>
+    username: <%= ENV.fetch("DB_USERNAME", "harvestpoint") %>
+    password: <%= ENV["DB_PASSWORD"] || ENV["HARVESTPOINT_DATABASE_PASSWORD"] %>
+<% end %>
   cache:
+<% if ENV["CACHE_DATABASE_URL"].present? %>
+    url: <%= ENV["CACHE_DATABASE_URL"] %>
+<% else %>
     <<: *primary_production
-    database: harvestpoint_production_cache
+    database: <%= ENV.fetch("CACHE_DB_NAME", ENV.fetch("DB_NAME", "harvestpoint_production")) %>
+<% end %>
     migrations_paths: db/cache_migrate
   queue:
+<% if ENV["QUEUE_DATABASE_URL"].present? %>
+    url: <%= ENV["QUEUE_DATABASE_URL"] %>
+<% else %>
     <<: *primary_production
-    database: harvestpoint_production_queue
+    database: <%= ENV.fetch("QUEUE_DB_NAME", ENV.fetch("DB_NAME", "harvestpoint_production")) %>
+<% end %>
     migrations_paths: db/queue_migrate
   cable:
+<% if ENV["CABLE_DATABASE_URL"].present? %>
+    url: <%= ENV["CABLE_DATABASE_URL"] %>
+<% else %>
     <<: *primary_production
-    database: harvestpoint_production_cable
+    database: <%= ENV.fetch("CABLE_DB_NAME", ENV.fetch("DB_NAME", "harvestpoint_production")) %>
+<% end %>
     migrations_paths: db/cable_migrate

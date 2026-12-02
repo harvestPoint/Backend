@@ -45,8 +45,16 @@ Rails.application.configure do
   # Don't log any deprecations.
   config.active_support.report_deprecations = false
 
-  # Replace the default in-process memory cache store with a durable alternative.
-  config.cache_store = :solid_cache_store
+  # Cache em memória: o banco do Render é um só e não tem a tabela do Solid Cache
+  # (solid_cache_entries). Com :solid_cache_store o limite de tentativas do login
+  # (rate_limit) dava erro 500. Basta para um único servidor.
+  config.cache_store = :memory_store, { size: 32.megabytes }
+
+  # O site chega aqui pela Vercel (proxy) e pelo Cloudflare do Render, que mandam
+  # Client-IP e X-Forwarded-For com IPs diferentes. Com a checagem ligada, o Rails
+  # acusa "IP spoofing" ao ler request.remote_ip (usado no limite de tentativas do
+  # login e do cadastro) e responde 500. Desligada, ele usa o X-Forwarded-For.
+  config.action_dispatch.ip_spoofing_check = false
 
   # Replace the default in-process and non-durable queuing backend for Active Job.
   config.active_job.queue_adapter = :solid_queue
