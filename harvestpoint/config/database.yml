@@ -15,14 +15,10 @@
 default: &default
   adapter: postgresql
   encoding: unicode
-  # For details on connection pooling, see Rails configuration guide
-  # https://guides.rubyonrails.org/configuring.html#database-pooling
   max_connections: <%= ENV.fetch("RAILS_MAX_THREADS") { 5 } %>
   host: <%= ENV.fetch("DB_HOST", "localhost") %>
   port: <%= ENV.fetch("DB_PORT", ENV.fetch("PGPORT", 5432)) %>
-<% if ENV["DB_USERNAME"].present? %>
-  username: <%= ENV["DB_USERNAME"] %>
-<% end %>
+  username: <%= ENV.fetch("DB_USERNAME", "harvestpoint") %>
 <% if ENV["DB_PASSWORD"].present? %>
   password: <%= ENV["DB_PASSWORD"] %>
 <% end %>

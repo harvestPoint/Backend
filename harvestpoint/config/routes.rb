@@ -55,6 +55,8 @@ Rails.application.routes.draw do
     get :produtores, to: "usuarios#index"
     get :exportacao, to: "exportacao#index"
     get :logistica, to: "logistica#index"
+    get "inteligencia/saude", to: "inteligencia#saude"
+    get "inteligencia/analise", to: "inteligencia#analise"
   end
 
   # Rotas diretas sem o prefixo /api (para compatibilidade e testes diretos)
